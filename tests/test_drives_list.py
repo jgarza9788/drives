@@ -302,7 +302,6 @@ class StuckProbeTest(unittest.TestCase):
 
     def test_dead_probe_is_respawned(self):
         path = dl.probe_marker("/")
-        os.makedirs(os.path.dirname(path))
         with open(path, "w") as f:
             f.write("%d %d" % (os.getpid(), dl.start_time(os.getpid()) + 1))  # pid reused
         self.assertFalse(dl.probe_stuck("/"))
@@ -311,6 +310,38 @@ class StuckProbeTest(unittest.TestCase):
     def test_marker_cleared_after_answer(self):
         dl.bounded_usage(["/"])
         self.assertFalse(os.path.exists(dl.probe_marker("/")))
+
+    def test_no_runtime_dir_means_no_probe_cache(self):
+        # Never fall back to a shared /tmp.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("XDG_RUNTIME_DIR")
+            self.assertIsNone(dl.probe_marker("/"))
+            dl.mark_probe("/", os.getpid())  # must be a no-op
+            self.assertFalse(dl.probe_stuck("/"))
+
+    def test_symlinked_cache_dir_is_refused(self):
+        victim = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, victim, True)
+        os.symlink(victim, os.path.join(self.rt, "jgarza.drives-%d" % os.getuid()))
+        self.assertIsNone(dl.probe_dir())
+        dl.mark_probe("/", os.getpid())
+        self.assertEqual(os.listdir(victim), [])
+
+    def test_loose_cache_dir_is_refused(self):
+        d = os.path.join(self.rt, "jgarza.drives-%d" % os.getuid())
+        os.mkdir(d, 0o755)
+        os.chmod(d, 0o755)
+        self.assertIsNone(dl.probe_dir())
+
+    def test_symlinked_marker_is_not_followed(self):
+        target = os.path.join(self.rt, "victim")
+        with open(target, "w") as f:
+            f.write("keep")
+        os.symlink(target, dl.probe_marker("/"))
+        dl.mark_probe("/", os.getpid())
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep")
+        self.assertFalse(dl.probe_stuck("/"))
 
 
 class RequiredToolsTest(unittest.TestCase):
